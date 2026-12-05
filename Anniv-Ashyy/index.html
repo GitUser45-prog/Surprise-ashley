@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Joyeux anniversaire Ashley !</title>
+
+  <!-- Police pixel (nécessite internet). Sans internet : monospace prend le relais. -->
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+
+  <!-- =========================================
+       ÉTAPE 1 : LE STYLE (CSS)
+       ========================================= -->
+  <style>
+    :root {
+      --jaune: #ffe14d;     /* TODO : change la palette */
+      --cyan: #4dfcff;
+      --rose: #ff4fa3;
+      --noir: #120a24;
+      --blanc: #ffffff;
+    }
+
+    html { scroll-snap-type: y proximity; }   /* le défilement "s'accroche" à chaque photo */
+
+    body {
+      margin: 0;
+      font-family: "Press Start 2P", monospace;
+      color: var(--blanc);
+      text-align: center;
+      line-height: 1.8;
+      /* Ciel en bandes qui s'étire sur TOUTE la page : il change de couleur quand on défile
+         (nuit tout en haut, aube rose tout en bas). TODO : change les couleurs */
+      background: linear-gradient(#120a24 0 16%, #1b1038 16% 33%, #2b1b4d 33% 50%,
+                                  #3a2566 50% 66%, #5a2d82 66% 83%, #8f3f94 83% 100%);
+    }
+
+    /* Le canvas d'animation est collé derrière tout le reste */
+    #fond {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      image-rendering: pixelated;
+    }
+
+    section {
+      position: relative;
+      z-index: 1;                   /* au-dessus de l'animation */
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      padding: 20px;
+      box-sizing: border-box;
+    }
+    .cachee { display: none; }
+
+    h1 { font-size: 1.2rem; color: var(--jaune); text-shadow: 4px 4px 0 var(--noir); }
+    h2 { font-size: 1rem;   color: var(--cyan);  text-shadow: 3px 3px 0 var(--noir); }
+
+    button {
+      font-family: inherit;
+      font-size: 0.8rem;
+      padding: 14px 18px;
+      color: var(--noir);
+      background: var(--rose);
+      border: 4px solid var(--noir);
+      border-radius: 0;
+      box-shadow: 6px 6px 0 var(--noir);
+      cursor: pointer;
+    }
+    button:active {
+      transform: translate(4px, 4px);
+      box-shadow: 2px 2px 0 var(--noir);
+    }
+
+    .photo, .boite {
+      max-width: 90%;
+      border: 6px solid var(--blanc);
+      outline: 6px solid var(--noir);
+      background: var(--noir);
+    }
+    .photo { height: auto; }
+    .boite { padding: 18px; font-size: 0.75rem; min-height: 120px; }
+    .legende { min-height: 0; font-size: 0.65rem; padding: 12px; }
+
+    /* Chaque étape du défilement apparaît par petits sauts quand on arrive dessus */
+    .etape {
+      scroll-snap-align: center;
+      opacity: 0;
+      transform: translateY(40px);
+      transition: opacity 0.6s steps(4), transform 0.6s steps(4);
+    }
+    .etape.visible { opacity: 1; transform: none; }
+
+    .rebond { animation: rebond 0.8s steps(2) infinite; }
+    @keyframes rebond {
+      0%   { transform: translateY(0); }
+      100% { transform: translateY(-10px); }
+    }
+    .fleche { font-size: 1.2rem; color: var(--jaune); text-shadow: 3px 3px 0 var(--noir); }
+
+    /* Dernière étape : la boîte et le bouquet */
+    #ecran-bouquet { padding-bottom: 110px; }   /* laisse la place au gâteau en bas de la page */
+    #scene-bouquet { image-rendering: pixelated; cursor: pointer; }
+    .indice { font-size: 0.7rem; color: var(--jaune); text-shadow: 3px 3px 0 var(--noir); }
+  </style>
+</head>
+
+<body>
+
+  <!-- Canvas d'animation : ballons, cœurs, étoiles, petits personnages -->
+  <canvas id="fond"></canvas>
+
+  <!-- Écran d'accueil -->
+  <section id="ecran-accueil">
+    <h1>Ashley,<br>une surprise<br>t'attend !</h1>
+    <div style="font-size:3rem" class="rebond">🎁</div>
+    <button onclick="ouvrirSurprise()">▶ COMMENÇONS</button>
+  </section>
+
+  <!-- Le défilement : visible après le clic -->
+  <div id="defilement" class="cachee">
+    <!-- Les étapes photo + légende sont créées par le JavaScript (voir "souvenirs") -->
+    <div id="etapes"></div>
+
+    <!-- Dernière étape : le message -->
+    <section id="ecran-message" class="etape">
+      <h2>HAPPY BIRTHDAY !</h2>
+      <div class="boite"><span id="message"></span></div>
+    </section>
+
+    <!-- Dernière étape : la boîte cadeau d'où sort le bouquet -->
+    <section id="ecran-bouquet" class="etape">
+      <h2>UN DERNIER CADEAU</h2>
+      <canvas id="scene-bouquet" class="photo" width="56" height="84"></canvas>
+      <div id="indice-bouquet" class="indice rebond">▲ TOUCHE LA BOÎTE</div>
+    </section>
+  </div>
+
+  <script>
+    /* =====================================================
+       PARTIE A : L'ANIMATION DE FOND (personnages pixel)
+       ===================================================== */
+
+    const PAS = 4;   // taille d'un "gros pixel" à l'écran. TODO : essaie 3, 5 ou 6
+
+    // Chaque lettre = une couleur. TODO : ajoute tes propres couleurs
+    const COULEURS = {
+      o: "#ffa94d",  // orange (chat)
+      K: "#120a24",  // yeux
+      P: "#ff8fb8",  // joues / nez
+      w: "#ffffff",  // blanc
+      y: "#ffe14d",  // jaune (poussin)
+      O: "#ff7a1a",  // bec
+      Y: "#ffe14d",  // flamme
+      r: "#ff4fa3",  // rose vif (cœur)
+      s: "#cfcfe8",  // ficelle
+      p: "#ff8fb8",  // gâteau
+      d: "#8a5a3c",  // marron
+      b: "#ff4fa3"   // ballon (changé pour chaque ballon)
+    };
+
+    /* Un personnage = une grille de lettres. Le point "." = vide.
+       TODO : dessine le tien en changeant les lettres ! */
+    const DESSINS = {
+      chat: [
+        "oo.......oo",
+        "ooo.....ooo",
+        "ooooooooooo",
+        "ooKoooooKoo",
+        "oooooPooooo",
+        "oPoooooooPo",
+        ".ooooooooo.",
+        "..ooooooo.."
+      ],
+      fantome: [
+        ".wwwwwww.",
+        "wwwwwwwww",
+        "wwKwwwKww",
+        "wwwwwwwww",
+        "wPwwwwwPw",
+        "wwwwwwwww",
+        "wwwwwwwww",
+        "w.ww.ww.w"
+      ],
+      poussin: [
+        "..yyyyy..",
+        ".yyyyyyy.",
+        "yyKyyyKyy",
+        "yyyyOyyyy",
+        "yyyyyyyyy",
+        ".yyyyyyy.",
+        "..O...O.."
+      ],
+      coeur: [
+        ".rr.rr.",
+        "rrrrrrr",
+        "rrrrrrr",
+        ".rrrrr.",
+        "..rrr..",
+        "...r..."
+      ],
+      etoile: [
+        "...Y...",
+        "...Y...",
+        "..YYY..",
+        "YYYYYYY",
+        "..YYY..",
+        "...Y...",
+        "...Y..."
+      ],
+      ballon: [
+        ".bbbbb.",
+        "bbbbbbb",
+        "bbwbbbb",
+        "bbwbbbb",
+        "bbbbbbb",
+        ".bbbbb.",
+        "..bbb..",
+        "...b...",
+        "...s...",
+        "...s..."
+      ],
+      gateauA: [
+        "...Y.Y.Y...",
+        "...w.w.w...",
+        "wwwwwwwwwww",
+        "ppppppppppp",
+        "ppppppppppp",
+        "ddddddddddd"
+      ],
+      gateauB: [
+        "...........",
+        "...w.w.w...",
+        "wwwwwwwwwww",
+        "ppppppppppp",
+        "ppppppppppp",
+        "ddddddddddd"
+      ]
+    };
+
+    // Transforme une grille de lettres en petite image (avec option : changer une couleur)
+    function creerSprite(lignes, changements = {}) {
+      const cv = document.createElement("canvas");
+      cv.width = lignes[0].length * PAS;
+      cv.height = lignes.length * PAS;
+      const g = cv.getContext("2d");
+      lignes.forEach((ligne, y) => {
+        [...ligne].forEach((lettre, x) => {
+          if (lettre === ".") return;
+          g.fillStyle = changements[lettre] || COULEURS[lettre];
+          g.fillRect(x * PAS, y * PAS, PAS, PAS);
+        });
+      });
+      return cv;
+    }
+
+    const spr = {};
+    for (const nom in DESSINS) spr[nom] = creerSprite(DESSINS[nom]);
+
+    // Ballons de plusieurs couleurs
+    const couleursBallons = ["#ff4fa3", "#4dfcff", "#ffe14d", "#9d6bff", "#6bff8e"];
+    const imgBallons = couleursBallons.map(c => creerSprite(DESSINS.ballon, { b: c }));
+
+    const fond = document.getElementById("fond");
+    const c = fond.getContext("2d");
+    let L, H;
+    function redim() { fond.width = L = innerWidth; fond.height = H = innerHeight; }
+    addEventListener("resize", redim);
+    redim();
+
+    const alea = (a, b) => a + Math.random() * (b - a);
+    const snap = v => Math.round(v / PAS) * PAS;   // aligne sur la grille de pixels
+
+    function dessiner(img, x, y, miroir = false) {
+      x = snap(x); y = snap(y);
+      if (miroir) {
+        c.save(); c.translate(x + img.width, y); c.scale(-1, 1);
+        c.drawImage(img, 0, 0); c.restore();
+      } else {
+        c.drawImage(img, x, y);
+      }
+    }
+
+    // --- Les éléments animés ---
+    /* Le décor DÉFILE avec la page : chaque élément a une "profondeur" (parallaxe).
+       0.2 = très loin (bouge peu), 1 = collé à la page (bouge comme le texte). */
+    const mod = (a, n) => ((a % n) + n) % n;   // modulo qui marche aussi avec les négatifs
+    let demarre = false;                        // passe à true quand elle clique sur COMMENÇONS
+
+    const etoiles = Array.from({ length: 24 }, () => ({ xf: Math.random(), yf: Math.random(), ph: alea(0, 10) }));
+
+    // TODO : change le nombre de ballons / cœurs (le chiffre après length:)
+    const ballons = Array.from({ length: 10 }, (_, i) => ({
+      img: imgBallons[i % imgBallons.length], xf: Math.random(), yf: Math.random(),
+      vit: alea(15, 35), ph: alea(0, 6)
+    }));
+    const coeurs = Array.from({ length: 18 }, () => ({
+      xf: Math.random(), yf: Math.random(), vit: alea(8, 20), ph: alea(0, 6)
+    }));
+
+    // Fantômes qui flottent en croisant la page
+    const fantomes = [
+      { yf: 0.15, x0: 40,  vit: 18, ph: 0 },
+      { yf: 0.60, x0: 200, vit: 25, ph: 3 }
+    ];
+
+    // Petits personnages qui se promènent le long de la page (en sautillant)
+    const promeneurs = [
+      { img: spr.chat,    yf: 0.30, x0: 0,   vit: 45, ph: 0 },
+      { img: spr.poussin, yf: 0.80, x0: 120, vit: 55, ph: 2 }
+      // TODO : ajoute un autre personnage ici
+    ];
+
+    // Le groupe final : gâteau + chat + poussin tout en bas de la page
+    const finale = [
+      { img: spr.chat,    x0: 0,   vit: 40, ph: 1 },
+      { img: spr.poussin, x0: 150, vit: 50, ph: 4 }
+    ];
+
+    // Va-et-vient horizontal : renvoie la position x et si le personnage va vers la gauche
+    function allerRetour(t, x0, vit, largeurImg) {
+      const course = Math.max(1, L - largeurImg);
+      const pos = mod(x0 + vit * t, 2 * course);
+      return pos < course ? { x: pos, gauche: false } : { x: 2 * course - pos, gauche: true };
+    }
+
+    function boucle(ms) {
+      const t = ms / 1000;
+      const defil = window.scrollY;       // de combien on a défilé
+      const Pe = H + 240;                 // hauteur d'un "tour" de décor (les éléments reboucle)
+      const Pl = H * 3;                   // tour plus long pour les personnages
+
+      c.clearRect(0, 0, L, H);
+      c.imageSmoothingEnabled = false;
+
+      // Étoiles qui clignotent (très loin : défilent lentement)
+      etoiles.forEach(e => {
+        const y = mod(e.yf * Pe - defil * 0.2, Pe) - 40;
+        if (Math.floor(t * 2 + e.ph) % 2 === 0) dessiner(spr.etoile, e.xf * L, y);
+      });
+
+      // Cœurs : montent doucement, et défilent avec la page
+      coeurs.forEach(h => {
+        const y = mod(h.yf * Pe - h.vit * t - defil * 0.6, Pe) - 60;
+        dessiner(spr.coeur, h.xf * L + Math.sin(t + h.ph) * 15, y);
+      });
+
+      // Ballons : montent en se balançant, et défilent avec la page
+      ballons.forEach(b => {
+        const y = mod(b.yf * Pe - b.vit * t - defil * 0.9, Pe) - 100;
+        dessiner(b.img, b.xf * L + Math.sin(t * 1.2 + b.ph) * 20, y);
+      });
+
+      // Fantômes : flottent de gauche à droite, collés à la page
+      fantomes.forEach(f => {
+        const y = mod(f.yf * Pl - defil, Pl) - 100;
+        const x = mod(f.x0 + f.vit * t, L + 120) - 60;
+        dessiner(spr.fantome, x, y + Math.sin(t * 2 + f.ph) * 12);
+      });
+
+      // Promeneurs : marchent et sautillent, collés à la page
+      promeneurs.forEach(m => {
+        const y = mod(m.yf * Pl - defil, Pl) - 100;
+        const r = allerRetour(t, m.x0, m.vit, m.img.width);
+        const saut = Math.abs(Math.sin(t * 5 + m.ph)) * 4 * PAS;
+        dessiner(m.img, r.x, y - saut, r.gauche);
+      });
+
+      // Tout en bas de la page : le gâteau et ses amis (visibles quand on arrive à la fin)
+      if (demarre) {
+        const bas = document.documentElement.scrollHeight - 24 - defil;   // bas de la page, à l'écran
+        const gateau = Math.floor(t * 2) % 2 ? spr.gateauA : spr.gateauB;
+        dessiner(gateau, L * 0.5 - gateau.width / 2, bas - gateau.height);
+        finale.forEach(m => {
+          const r = allerRetour(t, m.x0, m.vit, m.img.width);
+          const saut = Math.abs(Math.sin(t * 5 + m.ph)) * 4 * PAS;
+          dessiner(m.img, r.x, bas - m.img.height - saut, r.gauche);
+        });
+      }
+
+      requestAnimationFrame(boucle);
+    }
+    requestAnimationFrame(boucle);
+
+
+    /* =====================================================
+       PARTIE B : LE DÉFILEMENT (photos, légendes, message)
+       ===================================================== */
+
+    /* TODO : c'est ICI que tu personnalises tout !
+       Une ligne = une étape du défilement : la photo + le petit message en dessous.
+       Ajoute ou retire des lignes autant que tu veux (n'oublie pas la virgule). */
+    const souvenirs = [
+      { src:"photo5.jpg.jpeg", legende: "Je crois pas qu'il ya plus sexy..." },
+      { src: "photo6.jpg .jpeg", legende: "Première photo de toi, mais toujours aussi belle...c'est grave" },
+      { src: "photo2.jpg.jpeg", legende: "T'es tellement BG sur la tof, tu aurais raflé toutes les 10/10. Apprenez moi votre beauté Monsieur" },
+      { src: "photo3.jpg.jpeg", legende: "La beauté à son paroxysme c'est une dinguerie " }
+    ];
+
+    // TODO : écris ton vrai message final
+    const texteMessage = "Bonsoir Madame. On est reparti pour un deuxième tour cette année et j'espère que ça va continuer. C'est dommage que je ne puisse plus être ton tonton. Je te souhaite tout le bonheur du monde, et que tes désirs se réalisent. C'est pas grand chose mais c'est l'inspiration que j'ai eu cette année. Je suis fauché et je ne peux pas t'offrir de câlins mais les années suivantes seront innovantes. Ce que je ressens pour toi n'a pas changé et j'espère qu'il en est de même pour toi. Joyeux anniversaire Madame. Ton tonton qui t'aime...fort.";
+
+    // Écrit un texte lettre par lettre dans un élément
+    function ecrire(zone, texte, vitesse) {
+      zone.textContent = "";
+      let i = 0;
+      const minuteur = setInterval(() => {
+        zone.textContent += texte[i];
+        i++;
+        if (i >= texte.length) clearInterval(minuteur);
+      }, vitesse);
+    }
+
+    // La photo apparaît très pixelisée, puis devient nette par étapes
+    function afficherPhoto(canvas, src) {
+      const ctx = canvas.getContext("2d");
+      const img = new Image();
+
+      img.onerror = () => {   // si la photo est introuvable, on le voit tout de suite
+        canvas.width = 240; canvas.height = 160;
+        ctx.fillStyle = "#120a24"; ctx.fillRect(0, 0, 240, 160);
+        ctx.fillStyle = "#ffe14d"; ctx.font = "10px monospace";
+        ctx.fillText("Photo introuvable :", 20, 70);
+        ctx.fillText(src, 20, 90);
+      };
+
+      img.onload = () => {
+        const ratio = img.height / img.width;
+        // On adapte la taille pour que la photo tienne dans l'écran du téléphone
+        canvas.width = Math.round(Math.min(300, innerWidth * 0.8, (innerHeight * 0.5) / ratio));
+        canvas.height = Math.round(canvas.width * ratio);
+
+        const etapes = [8, 16, 32, 64];   // TODO : change les étapes
+        let n = 0;
+
+        function dessinerPixel(taille) {
+          const petit = document.createElement("canvas");
+          petit.width = taille;
+          petit.height = Math.max(1, Math.round(taille * ratio));
+          petit.getContext("2d").drawImage(img, 0, 0, petit.width, petit.height);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(petit, 0, 0, canvas.width, canvas.height);
+        }
+
+        dessinerPixel(etapes[0]);
+        const minuteur = setInterval(() => {
+          n++;
+          if (n < etapes.length) {
+            dessinerPixel(etapes[n]);
+          } else {
+            clearInterval(minuteur);
+            ctx.imageSmoothingEnabled = true;
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          }
+        }, 350);
+      };
+      img.src = src;
+    }
+
+    // Surveille quelle étape est à l'écran, et la déclenche quand elle apparaît
+    const observateur = new IntersectionObserver((entrees) => {
+      entrees.forEach(e => {
+        const etape = e.target;
+        if (!e.isIntersecting || etape.dataset.fait) return;
+        etape.dataset.fait = "1";
+        etape.classList.add("visible");
+
+        if (etape.dataset.src) {
+          afficherPhoto(etape.querySelector(".photo"), etape.dataset.src);
+          ecrire(etape.querySelector(".legende"), etape.dataset.legende, 40);
+        } else if (etape.id === "ecran-message") {
+          // avant-dernière étape : le message
+          ecrire(document.getElementById("message"), texteMessage, 60);
+          // TODO : lancer des confettis ici (cherche "canvas-confetti")
+        }
+      });
+    }, { threshold: 0.6 });
+
+    function ouvrirSurprise() {
+      document.getElementById("ecran-accueil").classList.add("cachee");
+      document.getElementById("defilement").classList.remove("cachee");
+      window.scrollTo(0, 0);
+      demarre = true;
+
+      // On crée une étape par souvenir
+      const conteneur = document.getElementById("etapes");
+      souvenirs.forEach(s => {
+        const etape = document.createElement("section");
+        etape.className = "etape";
+        etape.dataset.src = s.src;
+        etape.dataset.legende = s.legende;
+        etape.innerHTML =
+          '<canvas class="photo" width="300" height="300"></canvas>' +
+          '<div class="boite legende"></div>' +
+          '<div class="fleche rebond">▼</div>';
+        conteneur.appendChild(etape);
+        observateur.observe(etape);
+      });
+      observateur.observe(document.getElementById("ecran-message"));
+      observateur.observe(document.getElementById("ecran-bouquet"));
+    }
+
+    /* =====================================================
+       PARTIE C : LA BOÎTE ET LE BOUQUET
+       Tout est dessiné en "gros pixels" sur un petit canvas (56 x 84),
+       puis agrandi par le navigateur sans flou.
+       ===================================================== */
+    const LW = 56, LH = 84;            // taille de la scène, en gros pixels
+    const HAUT_BOITE = LH - 16;        // hauteur (y) du haut de la boîte
+    const scene = document.getElementById("scene-bouquet");
+    const gs = scene.getContext("2d");
+    scene.width = LW;
+    scene.height = LH;
+
+    // Taille à l'écran : on agrandit chaque gros pixel autant que le téléphone le permet
+    function dimensionnerScene() {
+      const e = Math.floor(Math.min(innerWidth * 0.8 / LW, innerHeight * 0.6 / LH));
+      const echelle = Math.max(2, Math.min(6, e));
+      scene.style.width = LW * echelle + "px";
+      scene.style.height = LH * echelle + "px";
+    }
+    addEventListener("resize", dimensionnerScene);
+    dimensionnerScene();
+
+    // Dessine une petite grille de lettres (comme les personnages) à la position x, y
+    function motif(ctx, lignes, x, y, couleurs) {
+      lignes.forEach((ligne, j) => {
+        [...ligne].forEach((lettre, i) => {
+          if (lettre === ".") return;
+          ctx.fillStyle = couleurs[lettre];
+          ctx.fillRect(x + i, y + j, 1, 1);
+        });
+      });
+    }
+
+    // Fabrique le GRAND bouquet de ROSES (48 x 64 gros pixels) une seule fois
+    function creerBouquet() {
+      const cv = document.createElement("canvas");
+      cv.width = 48; cv.height = 64;
+      const b = cv.getContext("2d");
+      const px = (x, y, couleur) => { b.fillStyle = couleur; b.fillRect(Math.round(x), Math.round(y), 1, 1); };
+
+      /* Une rose vue de dessus = des pétales qui s'enroulent.
+         R = pétale, D = creux plus foncé, L = reflet clair. Tu peux changer le dessin ! */
+      const ROSE_GRANDE = [
+        "..RRR..",
+        ".RLRRR.",
+        "RLRDDRR",
+        "RRDRDDR",
+        "RDDDRRR",
+        ".RRRRR.",
+        "..RRR.."
+      ];
+      const ROSE_PETITE = [
+        ".RRR.",
+        "RLRDR",
+        "RDRDR",
+        "RRDRR",
+        ".RRR."
+      ];
+
+      // TODO : change les couleurs des roses (rouge, rouge foncé, rose)
+      const ROUGE  = { R: "#e8284f", D: "#9b1030", L: "#ff7a93" };
+      const FONCE  = { R: "#c41e3a", D: "#7a0c24", L: "#ee5570" };
+      const ROSE   = { R: "#ff6fa5", D: "#c2327a", L: "#ffb3d0" };
+
+      // TODO : ajoute ou déplace des roses (x, y = centre ; g = true pour une grande rose)
+      const roses = [];
+      // Rangées de roses décalées (comme des briques) pour bien remplir le bouquet
+      const rangees = [
+        [7,  [24]],
+        [11, [16, 32]],
+        [15, [8, 24, 40]],
+        [19, [16, 32]],
+        [23, [8, 24, 40]],
+        [27, [16, 32]],
+        [31, [8, 24, 40]],
+        [35, [16, 32]],
+        [39, [24]]
+      ];
+      // Couleur de chaque rose, dans l'ordre (R = rouge, F = rouge foncé, P = rose). TODO : change-les !
+      const couleurs = "RFRRFRRPFRFRRFRPRFR";
+      const palettes = { R: ROUGE, F: FONCE, P: ROSE };
+      let n = 0;
+      rangees.forEach(([y, xs]) => xs.forEach(x => roses.push({ x, y, p: palettes[couleurs[n++]], g: true })));
+
+      // 0) Un dôme de feuillage tout derrière : on le voit entre les roses
+      for (let y = 3; y <= 44; y++) {
+        for (let x = 0; x < 48; x++) {
+          const d = Math.pow((x - 24) / 23, 2) + Math.pow((y - 25) / 22, 2);
+          if (d <= 1) px(x, y, (x * 3 + y * 5) % 7 < 3 ? "#1f7a3f" : "#2fae5a");
+        }
+      }
+
+      // 1) Les feuilles qui dépassent sur les côtés
+      [[0, 24], [44, 24], [1, 31], [43, 31], [8, 38], [36, 38], [14, 42], [30, 42]].forEach(([x, y]) => {
+        b.fillStyle = "#1f7a3f"; b.fillRect(x, y, 4, 3);
+        b.fillStyle = "#2fae5a"; b.fillRect(x + 1, y - 1, 2, 1); b.fillRect(x + 1, y + 1, 3, 1);
+      });
+
+      // 2) Le papier d'emballage : un grand cône qui s'évase vers le haut
+      for (let y = 32; y <= 63; y++) {
+        const demi = Math.round(3 + (63 - y) * 17 / 31);          // étroit en bas, large en haut
+        for (let x = 24 - demi; x <= 24 + demi; x++) {
+          px(x, y, (x + y) % 6 < 3 ? "#ffe9f0" : "#f6cfdd");
+        }
+        px(24 - demi, y, "#ffffff"); px(24 + demi, y, "#ffffff");  // bords clairs
+      }
+      // Ruban rouge + nœud
+      for (let y = 51; y <= 53; y++) {
+        const demi = Math.round(3 + (63 - y) * 17 / 31);
+        for (let x = 24 - demi; x <= 24 + demi; x++) px(x, y, "#e8284f");
+      }
+      b.fillStyle = "#e8284f"; b.fillRect(17, 47, 5, 4); b.fillRect(27, 47, 5, 4);
+      b.fillStyle = "#9b1030"; b.fillRect(22, 47, 5, 5);
+
+      // 3) Les roses PAR-DESSUS (les plus basses dépassent sur le papier)
+      roses.forEach(r => {
+        const dessin = r.g ? ROSE_GRANDE : ROSE_PETITE;
+        const m = r.g ? 3 : 2;
+        motif(b, dessin, r.x - m, r.y - m, r.p);
+      });
+      return cv;
+    }
+    const bouquet = creerBouquet();
+
+    // Le corps de la boîte (dessiné PAR-DESSUS le bouquet, pour qu'il ait l'air de sortir de dedans)
+    function dessinerBoite(ctx) {
+      ctx.fillStyle = "#ff4fa3"; ctx.fillRect(16, HAUT_BOITE, 25, 14);
+      ctx.fillStyle = "#d63384"; ctx.fillRect(36, HAUT_BOITE, 5, 14);    // côté dans l'ombre
+      ctx.fillStyle = "#ffe14d"; ctx.fillRect(26, HAUT_BOITE, 5, 14);    // ruban
+      ctx.fillStyle = "#ff8fb8"; ctx.fillRect(16, HAUT_BOITE, 25, 1);    // bord clair
+    }
+
+    // Le couvercle avec son nœud (ox, oy = décalage, pour le faire s'envoler)
+    function dessinerCouvercle(ctx, ox, oy) {
+      const x = 14 + ox, y = HAUT_BOITE - 5 + oy;
+      ctx.fillStyle = "#ff6fb5"; ctx.fillRect(x, y, 29, 5);
+      ctx.fillStyle = "#d63384"; ctx.fillRect(x + 24, y, 5, 5);
+      ctx.fillStyle = "#ffe14d"; ctx.fillRect(x + 12, y, 5, 5);
+      ctx.fillRect(x + 8, y - 3, 5, 3); ctx.fillRect(x + 16, y - 3, 5, 3);   // boucles du nœud
+      ctx.fillStyle = "#ff7a1a"; ctx.fillRect(x + 13, y - 4, 3, 4);
+    }
+
+    const etatScene = { ouvert: false, t0: 0 };
+    const brillances = Array.from({ length: 14 }, () => ({
+      x: Math.floor(alea(2, LW - 3)), y: Math.floor(alea(2, HAUT_BOITE - 4)), ph: alea(0, 10)
+    }));
+
+    function imageScene(ms) {
+      const t = ms / 1000;
+      gs.fillStyle = "#1b1038";
+      gs.fillRect(0, 0, LW, LH);
+
+      // Étoiles de fond qui clignotent (en petites croix quand la boîte est ouverte)
+      brillances.forEach(s => {
+        if (Math.floor(t * 2 + s.ph) % 2 !== 0) return;
+        gs.fillStyle = "#ffe14d";
+        gs.fillRect(s.x, s.y, 1, 1);
+        if (etatScene.ouvert) { gs.fillRect(s.x - 1, s.y, 3, 1); gs.fillRect(s.x, s.y - 1, 1, 3); }
+      });
+
+      // Le bouquet : il monte avec un petit rebond, 0,5 s après le clic
+      if (etatScene.ouvert) {
+        const p = Math.min(1, Math.max(0, (t - etatScene.t0 - 0.5) / 1.6));
+        const c1 = 1.70158, c3 = c1 + 1;
+        const e = 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);   // "easeOutBack" = dépasse un peu puis se pose
+        let y = HAUT_BOITE + (13 - HAUT_BOITE) * e;
+        if (p >= 1) y += Math.round(Math.sin(t * 2.5));                    // il se balance doucement
+        gs.save();
+        gs.beginPath();
+        gs.rect(0, 0, LW, HAUT_BOITE);                                     // on ne voit que ce qui dépasse de la boîte
+        gs.clip();
+        gs.drawImage(bouquet, 4, Math.round(y));
+        gs.restore();
+      }
+
+      dessinerBoite(gs);
+
+      if (!etatScene.ouvert) {
+        // Avant le clic : la boîte tremble de temps en temps pour attirer l'attention
+        const tremble = (t % 3) < 0.6;
+        dessinerCouvercle(gs, tremble ? (Math.floor(t * 14) % 2 ? 1 : -1) : 0, 0);
+      } else {
+        // Après le clic : le couvercle s'envoie en l'air puis sort de l'image
+        const q = (t - etatScene.t0) / 1.0;
+        if (q < 1) dessinerCouvercle(gs, Math.round(q * 36), Math.round(-40 * q + 70 * q * q));
+      }
+    }
+
+    scene.addEventListener("click", () => {
+      if (etatScene.ouvert) return;
+      etatScene.ouvert = true;
+      etatScene.t0 = performance.now() / 1000;
+      const indice = document.getElementById("indice-bouquet");
+      indice.textContent = "UN PETIT BOUQUET POUR TOI, MADAME 🌹";
+      indice.classList.remove("rebond");
+      // TODO : lancer des confettis ici
+    });
+
+    requestAnimationFrame(function boucleScene(ms) {
+      imageScene(ms);
+      requestAnimationFrame(boucleScene);
+    });
+
+  </script>
+
+</body>
+</html>
